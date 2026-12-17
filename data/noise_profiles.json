@@ -1,0 +1,9 @@
+{
+  "crouch": { "radius_m": 2, "kind": "footstep" },
+  "walk": { "radius_m": 4, "kind": "footstep" },
+  "run": { "radius_m": 9, "kind": "footstep" },
+  "loot": { "radius_m": 3, "kind": "fumble" },
+  "pistol": { "radius_m": 28, "kind": "gunshot" },
+  "smg": { "radius_m": 32, "kind": "gunshot" },
+  "rifle": { "radius_m": 40, "kind": "gunshot" }
+}

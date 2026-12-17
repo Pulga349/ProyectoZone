@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://cdjgjciwd4us5"]
+
+[ext_resource type="Script" uid="uid://cpd5ukodtj38c" path="res://scripts/game/stalker.gd" id="1_stalker"]
+
+[node name="Stalker" type="CharacterBody2D" unique_id=936478397]
+script = ExtResource("1_stalker")

@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://blmpghp0186bm"]
+
+[ext_resource type="Script" uid="uid://dx0vi4yq6dsi" path="res://scripts/game/world.gd" id="1_world"]
+
+[node name="SectorTest" type="Node2D" unique_id=554469321]
+script = ExtResource("1_world")

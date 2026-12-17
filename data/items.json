@@ -1,0 +1,22 @@
+{
+  "vendaje": {
+    "name": "Vendaje",
+    "slot": "consumable",
+    "description": "Cura heridas leves."
+  },
+  "documento": {
+    "name": "Documento",
+    "slot": "objective",
+    "description": "Papeles que alguien quiere recuperar."
+  },
+  "headset_near": {
+    "name": "Auriculares de cercanía",
+    "slot": "headset",
+    "modifiers": { "hear_near_bonus_m": 6, "hear_far_bonus_m": 0 }
+  },
+  "headset_far": {
+    "name": "Auriculares de distancia",
+    "slot": "headset",
+    "modifiers": { "hear_near_bonus_m": 0, "hear_far_bonus_m": 8 }
+  }
+}

@@ -1,0 +1,42 @@
+{
+	"px_per_meter": 32,
+	"player": {
+		"crouch_speed": 60,
+		"walk_speed": 120,
+		"run_speed": 200,
+		"vision_range_m": 11,
+		"vision_half_angle_deg": 38,
+		"step_interval_s": { "crouch": 0.75, "walk": 0.50, "run": 0.32 },
+		"interact_range_px": 56,
+		"max_health": 100,
+		"heal_amount": 35
+	},
+	"stalker": {
+		"walk_speed": 70,
+		"chase_speed": 115,
+		"vision_range_px": 300,
+		"vision_half_angle_deg": 32,
+		"investigate_time_s": 4.0,
+		"lose_sight_time_s": 2.5,
+		"max_health": 100,
+		"attack_range_px": 48,
+		"attack_damage": 16,
+		"attack_cooldown_s": 1.0,
+		"hearing_multiplier": 1.0,
+		"patrol_wait_s": 1.5,
+		"step_interval_walk_s": 0.55,
+		"step_interval_chase_s": 0.35
+	},
+	"extraction": {
+		"hold_time_s": 5.0
+	},
+	"sound": {
+		"max_error_ratio": 0.35
+	},
+	"debug": {
+		"show_cones": true,
+		"show_sound_rings": true,
+		"show_stalker_state": true,
+		"show_stalker_path": true
+	}
+}
