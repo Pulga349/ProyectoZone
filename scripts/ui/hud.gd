@@ -31,9 +31,9 @@ func _ready() -> void:
 
 	_status = _make_label(Vector2(18, 38), Vector2(680, 300), 16)
 	_log_label = _make_label(Vector2(18, 560), Vector2(820, 150), 15)
-	_help = _make_label(Vector2(880, 14), Vector2(380, 260), 14)
+	_help = _make_label(Vector2(880, 14), Vector2(380, 300), 14)
 	_help.modulate = Color(1, 1, 1, 0.85)
-	_help.text = "WASD: mover · ratón: apuntar\nShift: correr · Ctrl: agachar\n1/2/3: pistola / subfusil / fusil\nClic: disparar · R: recargar\nE: recoger · H: curar · F: linterna\n\nDisparar hace ruido y el retroceso\nsube el arma: soltá y dejá que baje.\nAgachado en un arbusto sos invisible."
+	_help.text = "WASD: mover · ratón: mover la mira y apuntar\nShift: correr · Ctrl: agachar\n1/2/3: pistola / subfusil / fusil\nClic: disparar · R: recargar\n(mantener: subfusil y fusil)\nE: recoger · H: curar · F: linterna\nF2: alternar mapa chico/grande\nF3: niebla de guerra on/off (debug)\n\nLa mira sigue al cursor por todo el mapa;\ndisparar hace ruido y el retroceso la corre:\nsoltá y mové el ratón para asentarla.\nEl acechador dispara: usá distancia,\ncobertura y arbustos.\nAgachado en un arbusto sos invisible."
 	_prompt = _make_label(Vector2(18, 520), Vector2(760, 30), 18)
 	_prompt.modulate = Color(0.7, 1.0, 0.7)
 

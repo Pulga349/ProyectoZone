@@ -31,6 +31,39 @@ static func has_line_of_sight(space_state: PhysicsDirectSpaceState2D, from: Vect
 	return hit.is_empty()
 
 
+## Punto donde termina un rayo de visión: impacto contra pared o alcance máximo.
+static func _vision_ray_point(space_state: PhysicsDirectSpaceState2D, origin: Vector2, angle: float, max_dist: float, occluder_mask: int) -> Vector2:
+	var target := origin + Vector2.from_angle(angle) * max_dist
+	var query := PhysicsRayQueryParameters2D.create(origin, target, occluder_mask)
+	var hit := space_state.intersect_ray(query)
+	if hit.is_empty():
+		return target
+	return hit.position
+
+
+## Polígono de visibilidad en estrella alrededor de "origin" (coordenadas de mundo).
+## Dentro del cono (facing ± half_angle_rad) ve hasta "range_px"; fuera del cono
+## solo percibe un círculo inmediato de "self_radius_px". Ambos topados por paredes.
+## Los vértices salen en orden angular creciente (barrido antihorario): sirven para
+## dibujar el cono de debug y para recortar la niebla de guerra.
+static func visibility_polygon(space_state: PhysicsDirectSpaceState2D, origin: Vector2, facing: Vector2, half_angle_rad: float, range_px: float, self_radius_px: float, cone_rays: int, back_rays: int, occluder_mask: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	if cone_rays < 1:
+		return pts
+	var base_angle := facing.angle() if facing.length_squared() > 0.0001 else 0.0
+	for i in cone_rays + 1:
+		var t := float(i) / float(cone_rays)
+		var a := base_angle - half_angle_rad + (2.0 * half_angle_rad) * t
+		pts.append(_vision_ray_point(space_state, origin, a, range_px, occluder_mask))
+	var back_span := TAU - 2.0 * half_angle_rad
+	if back_rays > 0 and back_span > 0.0001:
+		var back_step := back_span / float(back_rays + 1)
+		for j in range(1, back_rays + 1):
+			var a2 := base_angle + half_angle_rad + back_step * float(j)
+			pts.append(_vision_ray_point(space_state, origin, a2, self_radius_px, occluder_mask))
+	return pts
+
+
 ## Posición estimada de un sonido para quien lo oye.
 ## La dirección es la real, pero se le agrega un error que crece con la distancia
 ## dentro del radio audible (0 = precisión total, max_error_ratio = error máximo).

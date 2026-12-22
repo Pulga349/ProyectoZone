@@ -51,6 +51,19 @@ func is_world_point_walkable(pos: Vector2) -> bool:
 	return _is_open(world_to_id(pos))
 
 
+## Devuelve la posición transitable más cercana a `pos` (o `pos` si ya es transitable).
+func nearest_walkable_point(pos: Vector2) -> Vector2:
+	if not _initialized:
+		return pos
+	var id := world_to_id(pos)
+	if _is_open(id):
+		return pos
+	var open_id := _nearest_open(id)
+	if open_id.x < 0:
+		return pos
+	return id_to_world(open_id)
+
+
 ## Ruta desde/hacia posiciones del mundo. Si el destino cae dentro de una pared
 ## (por ejemplo, una estimación imprecisa de sonido), se aproxima al punto
 ## transitable más cercano y se devuelve la mejor ruta parcial.
@@ -64,7 +77,7 @@ func find_path(from_pos: Vector2, to_pos: Vector2) -> PackedVector2Array:
 	if from_id.x < 0 or to_id.x < 0:
 		return out
 	if from_id == to_id:
-		out.append(to_pos)
+		out.append(to_pos if _is_open(world_to_id(to_pos)) else id_to_world(to_id))
 		return out
 
 	var ids := _astar.get_id_path(from_id, to_id, true)

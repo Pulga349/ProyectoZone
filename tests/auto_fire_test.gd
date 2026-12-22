@@ -13,9 +13,11 @@ var _finished := false
 var _mag_holding := 0
 var _recoil_at_release := Vector2.ZERO
 var _drifted := false
+var _max_aim_dev := 0.0
 
 
 func _ready() -> void:
+	seed(20261217)
 	_world = WORLD_SCENE.instantiate()
 	add_child(_world)
 
@@ -39,6 +41,11 @@ func _physics_process(_delta: float) -> void:
 	if _finished:
 		return
 	_frame += 1
+	# Durante la ráfaga se mide cuánto se despega la mira real (aim_direction)
+	# de la dirección cruda del ratón (aim_dir). Se toma el máximo porque en
+	# algunos frames el retroceso queda casi alineado con la línea de tiro.
+	if _frame >= 5 and _frame <= 80:
+		_max_aim_dev = maxf(_max_aim_dev, absf(_world.player.aim_direction().angle_to(_world.player.aim_dir)))
 	match _frame:
 		3:
 			_world.player.global_position = Vector2(200, 780)
@@ -53,9 +60,7 @@ func _physics_process(_delta: float) -> void:
 			var shots: int = 30 - int(_world.player.current_mag())
 			_check(shots >= 3, "el subfusil dispara en ráfaga al mantener el clic (%d tiros en 0.25 s)" % shots)
 		60:
-			var dir_now: Vector2 = _world.player.aim_direction()
-			var dir_mouse: Vector2 = _world.player.aim_dir
-			_check(absf(dir_now.angle_to(dir_mouse)) > 0.002, "el retroceso mueve la mira real respecto del ratón")
+			_check(_max_aim_dev > 0.002, "el retroceso mueve la mira real respecto del ratón (desvío máx %.4f rad)" % _max_aim_dev)
 			_check(_world.player._recoil_vec.y < 0.0, "el retroceso acumulado tira hacia arriba")
 			_drifted = true
 		80:

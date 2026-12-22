@@ -28,6 +28,7 @@ Esta carpeta es el archivo `documento_de_diseno.md` dividido en una nota por sec
 | [[15 - Punto de partida técnico]] | Motor recomendado, arquitectura del prototipo, estructura, datos de ejemplo y hoja de ruta M0–M4. |
 | [[16 - Guía de playtest M1]] | Escenarios de prueba, plantilla de reporte y perillas de tuning con valores actuales. |
 | [[17 - Vida, armas y retroceso]] | Vida, daño, curación, las tres armas y el modelo de retroceso con sus perillas. |
+| [[18 - Referencia técnica Zero Sievert]] | Patrones de datos, IA táctica, curvas de alcance, audio y PvP extraídos de Zero Sievert. |
 
 ---
 

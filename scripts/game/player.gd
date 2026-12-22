@@ -4,11 +4,18 @@ extends CharacterBody2D
 ## (pistola / subfusil / fusil), recarga, curación y emisión de ruido.
 
 const Perception = preload("res://scripts/shared/perception.gd")
+const CurveMath = preload("res://scripts/shared/curve_math.gd")
+const CharacterDraw = preload("res://scripts/game/character_draw.gd")
+const DrawProxy = preload("res://scripts/game/draw_proxy.gd")
 
 const WALL_MASK := 2
 const ENTITY_MASK := 1
 const PLAYER_RADIUS := 14.0
 const RAY_COUNT := 30
+const BACK_RAY_COUNT := 24
+## Referencia en px para convertir el retroceso (en px de pantalla) en desvío
+## angular: el desvío es el mismo apuntando hacia cualquier lado y a cualquier
+## distancia del cursor (ver 17.3).
 const AIM_REF_PX := 600.0
 
 signal noise_emitted(event: Dictionary)
@@ -16,6 +23,9 @@ signal noise_emitted(event: Dictionary)
 var world = null
 
 var aim_dir := Vector2.RIGHT
+## Distancia del cursor al personaje (px). La mira libre se dibuja en el cursor
+## (corrida por el retroceso) y el pateo se escala con `recoil_by_distance`.
+var aim_distance_px := 300.0
 var stance := "walk"
 var flashlight_on := false
 var is_hidden := false
@@ -39,7 +49,10 @@ var _step_intervals: Dictionary = {}
 var _step_timer := 0.0
 var _interact_range := 56.0
 var _heal_amount := 35.0
+var _vision_self_radius := 56.0
 var _vision_points := PackedVector2Array()
+## Polígono completo de visibilidad (cono + círculo cercano) en coordenadas de mundo.
+var _visibility_polygon := PackedVector2Array()
 var _camera: Camera2D = null
 
 var _fire_timer := 0.0
@@ -47,11 +60,14 @@ var _reload_timer := 0.0
 var _reloading := false
 var _trigger_buffer := 0.0
 var _mouse_held := false
+var _mouse_motion_px := 0.0
 var _spread_deg := 0.0
 var _recoil_vec := Vector2.ZERO
 var _shake := Vector2.ZERO
 var _muzzle_timer := 0.0
 var _hit_timer := 0.0
+var _walk_phase := 0.0
+var _aim_overlay: Node2D = null
 
 
 func _ready() -> void:
@@ -76,6 +92,12 @@ func _ready() -> void:
 		_camera.limit_bottom = int(world.sector_size.y)
 	_camera.make_current()
 
+	_aim_overlay = DrawProxy.new()
+	_aim_overlay.z_as_relative = false
+	_aim_overlay.z_index = 12
+	_aim_overlay.drawer = _draw_aim_overlay
+	add_child(_aim_overlay)
+
 	_load_tuning()
 	_init_weapons()
 
@@ -92,6 +114,8 @@ func _load_tuning() -> void:
 	max_health = float(p.get("max_health", 100.0))
 	health = max_health
 	_heal_amount = float(p.get("heal_amount", 35.0))
+	var fog: Dictionary = GameData.tuning.get("fog", {})
+	_vision_self_radius = float(fog.get("self_radius_m", 1.75)) * GameData.px_per_meter
 
 
 func _init_weapons() -> void:
@@ -134,6 +158,11 @@ func _physics_process(delta: float) -> void:
 	_update_weapon(delta)
 	_update_noise(delta, input_vec)
 	_update_vision()
+	if velocity.length() > 5.0:
+		var phase_speed := 13.0 if stance == "run" else (6.0 if stance == "crouch" else 9.0)
+		_walk_phase = fmod(_walk_phase + delta * phase_speed, TAU)
+	if _aim_overlay != null:
+		_aim_overlay.queue_redraw()
 	queue_redraw()
 
 
@@ -148,24 +177,69 @@ func _speed_for_stance() -> float:
 
 
 func _update_aim() -> void:
+	# La mira sigue al cursor por todo el mapa (como un mouse). El cursor se
+	# limita al sector para que la mira no se pierda si el ratón sale de la ventana.
 	var m := get_global_mouse_position()
-	if m.distance_to(global_position) > 4.0:
-		aim_dir = (m - global_position).normalized()
+	if world != null:
+		m.x = clampf(m.x, 0.0, world.sector_size.x)
+		m.y = clampf(m.y, 0.0, world.sector_size.y)
+	var d := m.distance_to(global_position)
+	if d > 4.0:
+		aim_dir = (m - global_position) / d
+		aim_distance_px = d
 
 
-## Dirección real de la mira: el ratón más el retroceso acumulado.
-## La mira dibujada y los disparos usan esta dirección, así la subida se ve
-## y se puede compensar bajando el ratón.
+## Coloca el cursor de apuntado en un punto del mundo (tests y usos locales).
+func aim_at_world(pos: Vector2) -> void:
+	var d := pos.distance_to(global_position)
+	if d > 0.001:
+		aim_dir = (pos - global_position) / d
+		aim_distance_px = d
+
+
+## Dirección del disparo con retroceso: cursor + `_recoil_vec`, usando la
+## referencia de 600 px para que el desvío angular no dependa de la distancia.
+func aim_recoil_direction() -> Vector2:
+	var v := aim_dir * AIM_REF_PX + _recoil_vec
+	if v.length_squared() <= 0.0001:
+		return aim_dir.normalized() if aim_dir.length_squared() > 0.0001 else Vector2.RIGHT
+	return v.normalized()
+
+
+## Posición en el mundo de la mira: sigue al cursor por todo el mapa y el
+## retroceso la corre respecto del cursor (se compensa moviendo el ratón).
+func aim_point_world() -> Vector2:
+	var p := global_position + aim_recoil_direction() * aim_distance_px
+	if world != null:
+		p.x = clampf(p.x, 0.0, world.sector_size.x)
+		p.y = clampf(p.y, 0.0, world.sector_size.y)
+	return p
+
+
+## Dirección real de la mira: del jugador al punto de mira. La usan los disparos,
+## el personaje y el cañón, así la subida se ve y se compensa bajando el ratón.
 func aim_direction() -> Vector2:
-	return (aim_dir * AIM_REF_PX + _recoil_vec).normalized()
+	var to_point := aim_point_world() - global_position
+	if to_point.length_squared() > 0.0001:
+		return to_point.normalized()
+	return aim_recoil_direction()
 
 
 func _update_weapon(delta: float) -> void:
-	_fire_timer = maxf(0.0, _fire_timer - delta)
+	# Sin clampear a 0: el tiempo sobrante del frame se arrastra al próximo tiro
+	# para que las cadencias altas (600–760 rpm a 60 fps) sean exactas.
+	_fire_timer -= delta
 	_muzzle_timer = maxf(0.0, _muzzle_timer - delta)
 	_hit_timer = maxf(0.0, _hit_timer - delta)
 
-	_recoil_vec = _recoil_vec.move_toward(Vector2.ZERO, float(_weapon.get("recoil_recovery_px_s", 80.0)) * delta)
+	# Mover el ratón ayuda a asentar el arma (Zero Sievert:
+	# `recover_from_mouse_movement` + `mouse_dis_max`). Sin mover el ratón,
+	# recupera solo con `recoil_recovery_px_s`.
+	var motion_px := _mouse_motion_px
+	_mouse_motion_px = 0.0
+	var motion_ratio := clampf(motion_px / maxf(float(_weapon.get("mouse_dis_max", 50.0)), 1.0), 0.0, 1.0)
+	var recover_mult := 1.0 + motion_ratio * float(_weapon.get("recover_from_mouse_movement", 0.0))
+	_recoil_vec = _recoil_vec.move_toward(Vector2.ZERO, float(_weapon.get("recoil_recovery_px_s", 80.0)) * recover_mult * delta)
 	_spread_deg = maxf(0.0, _spread_deg - float(_weapon.get("spread_recovery_deg_s", 10.0)) * delta)
 	_shake = _shake.move_toward(Vector2.ZERO, 45.0 * delta)
 	if _camera != null:
@@ -191,7 +265,13 @@ func _update_weapon(delta: float) -> void:
 	if wants_fire and _fire_timer <= 0.0:
 		_trigger_buffer = 0.0
 		if current_mag() > 0:
+			var overshoot := clampf(_fire_timer, -delta, 0.0)
 			_fire()
+			# Cadencia exacta en automático: el sobrante de tiempo del frame se
+			# descuenta del próximo intervalo (si no, 600 rpm a 60 fps serían
+			# 7 frames por tiro = 514 rpm).
+			if str(_weapon.get("fire_mode", "semi")) == "auto":
+				_fire_timer = maxf(0.0, _fire_timer + overshoot)
 		else:
 			_start_reload()
 
@@ -210,11 +290,13 @@ func _fire() -> void:
 		var dir := base_dir.rotated(randf_range(-spread, spread))
 		_trace_shot(dir, damage, max_range, color)
 
-	# Feedback del arma
+	# Feedback del arma: el pateo se escala según a qué distancia está la mira
+	# (curva `recoil_by_distance`, de Zero Sievert).
+	var recoil_mult := CurveMath.recoil_multiplier(_weapon, aim_distance_px)
 	_recoil_vec += Vector2(
 		randf_range(-1.0, 1.0) * float(_weapon.get("recoil_side_px", 3.0)),
 		-float(_weapon.get("recoil_kick_px", 8.0))
-	)
+	) * recoil_mult
 	_recoil_vec = _recoil_vec.limit_length(float(_weapon.get("recoil_max_px", 40.0)))
 	_spread_deg = minf(
 		_spread_deg + float(_weapon.get("spread_per_shot_deg", 1.0)),
@@ -241,10 +323,17 @@ func _trace_shot(dir: Vector2, damage: float, max_range: float, color: Color) ->
 		end_pos = hit.position
 		var collider = hit.collider
 		if collider != null and collider.has_method("take_damage"):
-			collider.take_damage(damage)
+			# Caída de daño por distancia (curva `falloff`, de Zero Sievert).
+			collider.take_damage(damage_at_distance(from.distance_to(end_pos)), from)
 			_hit_timer = 0.18
 	if world != null:
 		world.add_tracer(from, end_pos, color)
+
+
+## Daño que hace el arma actual (o `weapon_id`) a una distancia dada.
+func damage_at_distance(distance_px: float, weapon_id: String = "") -> float:
+	var w: Dictionary = _weapon if weapon_id.is_empty() else GameData.weapon(weapon_id)
+	return float(w.get("damage", 10.0)) * CurveMath.damage_multiplier(w, distance_px)
 
 
 func _effective_spread_deg() -> float:
@@ -362,24 +451,23 @@ func _emit_noise(profile: String, at: Vector2) -> void:
 
 
 func _update_vision() -> void:
-	var pts := PackedVector2Array()
-	if not bool(GameData.tuning.get("debug", {}).get("show_cones", true)):
-		_vision_points = pts
-		return
 	var space := get_world_2d().direct_space_state
-	var base_angle := aim_dir.angle()
-	for i in RAY_COUNT + 1:
-		var t := float(i) / float(RAY_COUNT)
-		var a := base_angle - _vision_half_angle + (2.0 * _vision_half_angle) * t
-		var dir := Vector2.from_angle(a)
-		var target := global_position + dir * _vision_range
-		var query := PhysicsRayQueryParameters2D.create(global_position, target, WALL_MASK)
-		var hit := space.intersect_ray(query)
-		if hit.is_empty():
-			pts.append(target - global_position)
-		else:
-			pts.append(hit.position - global_position)
-	_vision_points = pts
+	var poly := Perception.visibility_polygon(
+		space, global_position, aim_dir, _vision_half_angle, _vision_range,
+		_vision_self_radius, RAY_COUNT, BACK_RAY_COUNT, WALL_MASK
+	)
+	_visibility_polygon = poly
+	# Los primeros RAY_COUNT + 1 vértices son el abanico del cono (dibujo de debug).
+	var cone := PackedVector2Array()
+	var cone_count := mini(RAY_COUNT + 1, poly.size())
+	for i in cone_count:
+		cone.append(poly[i] - global_position)
+	_vision_points = cone
+
+
+## Polígono de visibilidad actual en coordenadas de mundo (para la niebla de guerra).
+func visibility_polygon_world() -> PackedVector2Array:
+	return _visibility_polygon
 
 
 ## Botones del ratón van por _input (antes que la UI): un clic sostenido
@@ -389,6 +477,8 @@ func _input(event: InputEvent) -> void:
 		_mouse_held = event.pressed
 		if event.pressed:
 			_trigger_buffer = 0.14
+	elif event is InputEventMouseMotion:
+		_mouse_motion_px += event.relative.length()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -416,42 +506,100 @@ func _try_interact() -> void:
 
 
 func _draw() -> void:
-	# Cono de visión aproximado (abanico de rayos contra paredes).
-	if _vision_points.size() >= 2:
+	# Cono de visión aproximado (abanico de rayos contra paredes), solo en debug.
+	if _vision_points.size() >= 2 and bool(GameData.tuning.get("debug", {}).get("show_cones", true)):
 		var cone_color := Color(1.0, 0.95, 0.55, 0.10)
 		for i in _vision_points.size() - 1:
 			draw_colored_polygon(PackedVector2Array([Vector2.ZERO, _vision_points[i], _vision_points[i + 1]]), cone_color)
 
-	# Cuerpo
-	var body_color := Color(0.95, 0.80, 0.25)
-	if is_hidden:
-		body_color = Color(0.55, 0.62, 0.45, 0.6)
+	# Personaje en perspectiva 3/4 (origen en los pies para Y-sort exacto).
 	var shot_dir := aim_direction()
-	# Mira dinámica: sigue la dirección real del arma (ratón + retroceso) y la
-	# apertura sigue al bloom (más dispersión = más abierta).
-	var aim_local := shot_dir * 180.0
-	draw_circle(Vector2.ZERO, PLAYER_RADIUS, body_color)
-	draw_line(Vector2.ZERO, shot_dir * 26.0, Color(0.1, 0.1, 0.1), 4.0)
-	# Línea tenue de dirección real: con retroceso se despega del cursor.
-	draw_line(shot_dir * 28.0, aim_local, Color(1.0, 0.95, 0.75, 0.16), 1.0)
+	var w_len := 16.0
+	var w_width := 3.0
+	match current_weapon_id():
+		"smg":
+			w_len = 21.0
+			w_width = 3.6
+		"rifle":
+			w_len = 27.0
+			w_width = 4.0
+
+	CharacterDraw.draw_character(self, {
+		"facing": shot_dir,
+		"body_color": Color(0.86, 0.72, 0.28),
+		"vest_color": Color(0.32, 0.37, 0.28),
+		"pack_color": Color(0.28, 0.33, 0.25),
+		"head_color": Color(0.88, 0.76, 0.62),
+		"helmet_color": Color(0.30, 0.35, 0.27),
+		"alpha": 0.58 if is_hidden else 1.0,
+		"crouched": stance == "crouch",
+		"moving": velocity.length() > 5.0,
+		"walk_phase": _walk_phase,
+		"weapon_length": w_len,
+		"weapon_width": w_width,
+	})
+
+	# Fogonazo alineado con el cañón en vista 3/4.
+	if _muzzle_timer > 0.0:
+		var mt := clampf(_muzzle_timer / 0.06, 0.0, 1.0)
+		var drop := 4.5 if stance == "crouch" else 0.0
+		var muzzle_origin := Vector2(0.0, -7.0 + drop) + shot_dir.orthogonal() * 3.5 + shot_dir * (4.0 + w_len)
+		draw_circle(muzzle_origin, 5.0, Color(1.0, 0.85, 0.45, mt))
+
+
+func _draw_aim_overlay(canvas: CanvasItem) -> void:
+	var shot_dir := aim_direction()
+	# La mira vive en el cursor (coordenadas del mundo, relativas al jugador):
+	# puede estar en cualquier punto del mapa, no a una distancia fija.
+	var reticle_local := aim_point_world() - global_position
+	var reticle_dist := reticle_local.length()
+	# Línea tenue del jugador a la mira real: con retroceso se despega del cursor.
+	canvas.draw_line(shot_dir * minf(28.0, reticle_dist), reticle_local, Color(1.0, 0.95, 0.75, 0.16), 1.0)
 
 	if flashlight_on:
-		draw_line(shot_dir * 16.0, shot_dir * 150.0, Color(1.0, 1.0, 0.9, 0.35), 2.0)
+		canvas.draw_line(shot_dir * 16.0, shot_dir * 150.0, Color(1.0, 1.0, 0.9, 0.35), 2.0)
 	var gap := 5.0 + _effective_spread_deg() * 3.0
-	var cross_col := Color(0.95, 0.95, 0.90, 0.9)
-	draw_line(aim_local + Vector2(gap, 0), aim_local + Vector2(gap + 7, 0), cross_col, 1.5)
-	draw_line(aim_local - Vector2(gap, 0), aim_local - Vector2(gap + 7, 0), cross_col, 1.5)
-	draw_line(aim_local + Vector2(0, gap), aim_local + Vector2(0, gap + 7), cross_col, 1.5)
-	draw_line(aim_local - Vector2(0, gap), aim_local - Vector2(0, gap + 7), cross_col, 1.5)
+	var cross_col := _reticle_color(reticle_dist)
+	canvas.draw_line(reticle_local + Vector2(gap, 0), reticle_local + Vector2(gap + 7, 0), cross_col, 1.5)
+	canvas.draw_line(reticle_local - Vector2(gap, 0), reticle_local - Vector2(gap + 7, 0), cross_col, 1.5)
+	canvas.draw_line(reticle_local + Vector2(0, gap), reticle_local + Vector2(0, gap + 7), cross_col, 1.5)
+	canvas.draw_line(reticle_local - Vector2(0, gap), reticle_local - Vector2(0, gap + 7), cross_col, 1.5)
 
 	# Marcador de impacto
 	if _hit_timer > 0.0:
 		var ht := clampf(_hit_timer / 0.18, 0.0, 1.0)
 		var hcol := Color(1, 1, 1, ht)
-		draw_line(aim_local + Vector2(-5, -5), aim_local + Vector2(5, 5), hcol, 2.0)
-		draw_line(aim_local + Vector2(-5, 5), aim_local + Vector2(5, -5), hcol, 2.0)
+		canvas.draw_line(reticle_local + Vector2(-5, -5), reticle_local + Vector2(5, 5), hcol, 2.0)
+		canvas.draw_line(reticle_local + Vector2(-5, 5), reticle_local + Vector2(5, -5), hcol, 2.0)
 
-	# Fogonazo
-	if _muzzle_timer > 0.0:
-		var mt := clampf(_muzzle_timer / 0.06, 0.0, 1.0)
-		draw_circle(shot_dir * 24.0, 5.0, Color(1.0, 0.85, 0.45, mt))
+
+## Color de la mira (como el "Crosshair color" de Zero Sievert): blanca dentro
+## del alcance útil, ámbar en la caída de daño, roja pasada la caída máxima y
+## roja sobre un enemigo vivo.
+func _reticle_color(reticle_dist: float) -> Color:
+	if _reticle_over_hostile():
+		return Color(1.0, 0.34, 0.30, 0.95)
+	var range_px := float(_weapon.get("range_px", 0.0))
+	if range_px > 0.0 and reticle_dist >= range_px:
+		return Color(1.0, 0.34, 0.30, 0.95)
+	if CurveMath.damage_multiplier(_weapon, reticle_dist) < 0.99:
+		return Color(1.0, 0.72, 0.32, 0.95)
+	return Color(0.95, 0.95, 0.90, 0.9)
+
+
+func _reticle_over_hostile() -> bool:
+	if world == null:
+		return false
+	var p := aim_point_world()
+	var fog_active: bool = world.is_fog_active()
+	var visible_poly := _visibility_polygon.size() >= 3
+	for st in world.stalkers:
+		if st == null or st.dead:
+			continue
+		if st.global_position.distance_to(p) > 18.0:
+			continue
+		# Con la niebla activa solo se tiñe si el enemigo está dentro de la visión
+		# (si no, la mira delataría enemigos ocultos).
+		if not fog_active or (visible_poly and Geometry2D.is_point_in_polygon(st.global_position, _visibility_polygon)):
+			return true
+	return false
